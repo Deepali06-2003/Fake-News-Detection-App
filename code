@@ -1,0 +1,394 @@
+import streamlit as st
+import re
+import numpy as np
+import pandas as pd
+from collections import Counter
+import math
+
+class LightweightFakeNewsDetector:
+    def __init__(self):
+        self.risk_patterns = {
+            'sensational_words': [
+                'shocking', 'breaking', 'urgent', 'emergency', 'crisis',
+                'unbelievable', 'miracle', 'secret', 'hidden truth',
+                'they don\'t want you to know', 'mainstream media'
+            ],
+            'emotional_manipulation': [
+                'outrageous', 'disgusting', 'horrifying', 'terrifying',
+                'you won\'t believe', 'your jaw will drop'
+            ],
+            'conspiracy_indicators': [
+                'deep state', 'global elite', 'false flag', 'cover-up',
+                'suppressed evidence', 'wake up people'
+            ],
+            'certainty_claims': [
+                '100% proven', 'scientific proof', 'definitely', 'absolutely',
+                'without a doubt', 'undeniable truth'
+            ]
+        }
+        
+        self.credibility_keywords = {
+            'high_credibility': ['study', 'research', 'experts', 'scientists', 'peer-reviewed'],
+            'medium_credibility': ['report', 'analysis', 'findings', 'according to'],
+            'low_credibility': ['rumor', 'allegedly', 'some say', 'many believe']
+        }
+    
+    def extract_features(self, text):
+        """Extract features using basic Python"""
+        features = {}
+        text_lower = text.lower()
+        words = text.split()
+        
+        # Basic counts
+        features['char_count'] = len(text)
+        features['word_count'] = len(words)
+        features['sentence_count'] = len(re.split(r'[.!?]+', text))
+        
+        # Risk pattern matches
+        for category, patterns in self.risk_patterns.items():
+            count = 0
+            for pattern in patterns:
+                count += text_lower.count(pattern)
+            features[f'{category}_count'] = count
+        
+        # Credibility indicators
+        for level, keywords in self.credibility_keywords.items():
+            count = 0
+            for keyword in keywords:
+                count += text_lower.count(keyword)
+            features[f'{level}_score'] = count
+        
+        # Structural features
+        features['all_caps_ratio'] = len(re.findall(r'\b[A-Z]{3,}\b', text)) / max(1, features['word_count'])
+        features['exclamation_ratio'] = text.count('!') / max(1, features['sentence_count'])
+        features['question_ratio'] = text.count('?') / max(1, features['sentence_count'])
+        
+        # Readability approximation
+        if words:
+            features['avg_word_length'] = sum(len(word) for word in words) / len(words)
+        else:
+            features['avg_word_length'] = 0
+            
+        features['avg_sentence_length'] = features['word_count'] / max(1, features['sentence_count'])
+        
+        return features
+    
+    def analyze_headline_body_consistency(self, headline, body):
+        """Check consistency between headline and body content"""
+        if not headline:
+            return {'consistency_score': 1.0, 'exaggeration_indicators': 0.0, 'overlap_ratio': 1.0}
+            
+        headline_words = set(headline.lower().split())
+        body_words = set(body.lower().split())
+        
+        # Simple overlap analysis
+        overlap = len(headline_words.intersection(body_words)) / len(headline_words) if headline_words else 0
+        
+        consistency_score = min(overlap * 2, 1.0)  # Scale to 0-1
+        
+        # Check for exaggeration
+        exaggeration_indicators = [
+            'study shows' in headline.lower() and 'study' not in body.lower(),
+            'proven' in headline.lower() and 'may' in body.lower(),
+            'breakthrough' in headline.lower() and 'preliminary' in body.lower()
+        ]
+        
+        exaggeration_score = sum(exaggeration_indicators) / len(exaggeration_indicators)
+        
+        return {
+            'consistency_score': consistency_score,
+            'exaggeration_indicators': exaggeration_score,
+            'overlap_ratio': overlap
+        }
+    
+    def find_risk_phrases(self, text):
+        """Identify and highlight risk phrases in the text"""
+        highlighted_text = text
+        found_phrases = []
+        
+        for category, patterns in self.risk_patterns.items():
+            for pattern in patterns:
+                if pattern in text.lower():
+                    found_phrases.append({
+                        'phrase': pattern,
+                        'category': category,
+                        'risk_level': self._get_risk_level(category)
+                    })
+                    # Add highlighting
+                    highlighted_text = re.sub(
+                        f'({re.escape(pattern)})',
+                        r'**\1**',
+                        highlighted_text,
+                        flags=re.IGNORECASE
+                    )
+        
+        return highlighted_text, found_phrases
+    
+    def _get_risk_level(self, category):
+        """Assign risk levels to different categories"""
+        risk_levels = {
+            'sensational_words': 'medium',
+            'emotional_manipulation': 'high',
+            'conspiracy_indicators': 'high',
+            'certainty_claims': 'medium'
+        }
+        return risk_levels.get(category, 'low')
+    
+    def predict_credibility(self, text, headline=""):
+        """Main prediction function"""
+        if not text.strip():
+            return {
+                'credibility_score': 0.5,
+                'confidence': 0.0,
+                'risk_analysis': {},
+                'consistency_analysis': {},
+                'feature_explanation': [],
+                'risk_phrases': []
+            }
+        
+        # Extract features
+        features = self.extract_features(text)
+        
+        # Calculate credibility score (0-1, where 1 is most credible)
+        risk_score = sum([
+            features['sensational_words_count'] * 0.1,
+            features['emotional_manipulation_count'] * 0.15,
+            features['conspiracy_indicators_count'] * 0.2,
+            features['certainty_claims_count'] * 0.1,
+            features['all_caps_ratio'] * 0.15,
+            features['exclamation_ratio'] * 0.1
+        ])
+        
+        credibility_boost = sum([
+            features['high_credibility_score'] * 0.2,
+            features['medium_credibility_score'] * 0.1
+        ])
+        
+        base_score = 0.5
+        credibility_score = base_score - risk_score + credibility_boost
+        credibility_score = max(0.0, min(1.0, credibility_score))
+        
+        # Calculate confidence based on text length and feature diversity
+        confidence = min(features['word_count'] / 50, 1.0) * 0.8 + 0.2
+        
+        # Headline-body consistency if headline provided
+        consistency_analysis = self.analyze_headline_body_consistency(headline, text)
+        
+        # Adjust score based on consistency
+        if consistency_analysis['consistency_score'] < 0.3:
+            credibility_score *= 0.7
+        elif consistency_analysis['exaggeration_indicators'] > 0.5:
+            credibility_score *= 0.8
+        
+        # Find risk phrases
+        highlighted_text, risk_phrases = self.find_risk_phrases(text)
+        
+        # Generate feature explanations
+        feature_explanation = self._generate_explanations(features, consistency_analysis)
+        
+        return {
+            'credibility_score': credibility_score,
+            'confidence': confidence,
+            'risk_analysis': features,
+            'consistency_analysis': consistency_analysis,
+            'feature_explanation': feature_explanation,
+            'risk_phrases': risk_phrases,
+            'highlighted_text': highlighted_text
+        }
+    
+    def _generate_explanations(self, features, consistency_analysis):
+        """Generate human-readable explanations for the prediction"""
+        explanations = []
+        
+        # Risk pattern explanations
+        if features['sensational_words_count'] > 0:
+            explanations.append(f"⚠️ Contains {features['sensational_words_count']} sensational words that may exaggerate claims")
+        
+        if features['emotional_manipulation_count'] > 0:
+            explanations.append(f"🎭 Uses {features['emotional_manipulation_count']} emotional manipulation phrases")
+        
+        if features['conspiracy_indicators_count'] > 0:
+            explanations.append(f"🔍 Includes {features['conspiracy_indicators_count']} conspiracy theory indicators")
+        
+        if features['certainty_claims_count'] > 0:
+            explanations.append(f"🎯 Makes {features['certainty_claims_count']} absolute certainty claims")
+        
+        # Structural explanations
+        if features['all_caps_ratio'] > 0.1:
+            explanations.append("📢 Excessive use of ALL CAPS suggests sensationalism")
+        
+        if features['exclamation_ratio'] > 0.5:
+            explanations.append("❗ High exclamation mark usage indicates emotional tone")
+        
+        # Credibility explanations
+        if features['high_credibility_score'] > 0:
+            explanations.append(f"📚 Includes {features['high_credibility_score']} credible source references")
+        
+        # Consistency explanations
+        if consistency_analysis:
+            if consistency_analysis['consistency_score'] < 0.3:
+                explanations.append("📰 Headline and body content show low consistency")
+            if consistency_analysis['exaggeration_indicators'] > 0:
+                explanations.append("🎪 Possible exaggeration between headline and body")
+        
+        if not explanations:
+            explanations.append("✅ No major red flags detected in the text analysis")
+        
+        return explanations
+
+def main():
+    st.set_page_config(
+        page_title="Fake News Detector",
+        page_icon="🔍",
+        layout="wide"
+    )
+    
+    st.title("🔍 Fake News Detection App")
+    st.markdown("""
+    Analyze news content for potential misinformation using local NLP analysis.
+    **All processing happens locally** - no external API calls are made.
+    """)
+    
+    # Initialize detector
+    detector = LightweightFakeNewsDetector()
+    
+    # Input section
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
+        st.subheader("📝 Input Text")
+        headline = st.text_input("Headline (optional):", placeholder="Enter the news headline...")
+        news_text = st.text_area(
+            "News Content:",
+            height=200,
+            placeholder="Paste the full news article or claim text here..."
+        )
+        
+        analyze_button = st.button("🔍 Analyze Credibility", type="primary")
+    
+    with col2:
+        st.subheader("📊 Analysis Results")
+        
+        if analyze_button and news_text:
+            with st.spinner("Analyzing content..."):
+                # Perform analysis
+                result = detector.predict_credibility(news_text, headline)
+                
+                # Display credibility score
+                credibility = result['credibility_score']
+                confidence = result['confidence']
+                
+                # Color code based on credibility
+                if credibility > 0.7:
+                    color = "green"
+                    label = "HIGH CREDIBILITY"
+                    emoji = "✅"
+                elif credibility > 0.4:
+                    color = "orange"
+                    label = "MEDIUM CREDIBILITY"
+                    emoji = "⚠️"
+                else:
+                    color = "red"
+                    label = "LOW CREDIBILITY"
+                    emoji = "❌"
+                
+                st.metric(
+                    label="Credibility Score",
+                    value=f"{emoji} {label}",
+                    delta=f"{credibility:.1%}",
+                    delta_color="inverse"
+                )
+                
+                # Confidence indicator
+                st.progress(confidence, text=f"Analysis Confidence: {confidence:.1%}")
+                
+                # Risk phrases found
+                if result['risk_phrases']:
+                    st.subheader("🚨 Risk Phrases Detected")
+                    risk_df = pd.DataFrame(result['risk_phrases'])
+                    st.dataframe(risk_df, use_container_width=True)
+                
+                # Display highlighted text
+                st.subheader("📖 Analyzed Text with Risk Highlights")
+                st.markdown(result['highlighted_text'])
+        
+        elif analyze_button and not news_text:
+            st.error("Please enter some text to analyze.")
+        else:
+            st.info("Enter news content and click 'Analyze Credibility' to begin.")
+    
+    # Feature explanation panel
+    if analyze_button and news_text:
+        st.subheader("🔍 Analysis Explanation")
+        
+        col_exp1, col_exp2 = st.columns(2)
+        
+        with col_exp1:
+            st.markdown("### 📈 Feature Analysis")
+            if result['feature_explanation']:
+                for explanation in result['feature_explanation']:
+                    st.write(explanation)
+            
+            # Display feature values
+            st.markdown("### 🔢 Detailed Features")
+            feature_data = {
+                'Feature': list(result['risk_analysis'].keys()),
+                'Value': list(result['risk_analysis'].values())
+            }
+            st.dataframe(pd.DataFrame(feature_data), use_container_width=True)
+        
+        with col_exp2:
+            st.markdown("### 📰 Consistency Analysis")
+            if headline and result['consistency_analysis']:
+                cons = result['consistency_analysis']
+                st.metric("Headline-Body Consistency", f"{cons['consistency_score']:.1%}")
+                st.metric("Exaggeration Indicators", f"{cons['exaggeration_indicators']:.1%}")
+                st.metric("Content Overlap", f"{cons['overlap_ratio']:.1%}")
+            elif not headline:
+                st.info("Add a headline for consistency analysis between headline and body content.")
+            
+            # Risk pattern summary
+            st.markdown("### 🎯 Risk Pattern Summary")
+            risk_categories = {
+                'Sensational Language': result['risk_analysis'].get('sensational_words_count', 0),
+                'Emotional Manipulation': result['risk_analysis'].get('emotional_manipulation_count', 0),
+                'Conspiracy Indicators': result['risk_analysis'].get('conspiracy_indicators_count', 0),
+                'Absolute Claims': result['risk_analysis'].get('certainty_claims_count', 0)
+            }
+            
+            for category, count in risk_categories.items():
+                if count > 0:
+                    st.write(f"• {category}: {count} instances")
+    
+    # Information section
+    st.markdown("---")
+    st.subheader("ℹ️ How This Analysis Works")
+    
+    col_info1, col_info2, col_info3 = st.columns(3)
+    
+    with col_info1:
+        st.markdown("""
+        ### 🔍 Linguistic Analysis
+        - **Risk Pattern Detection**: Identifies sensational, emotional, and conspiratorial language
+        - **Structural Analysis**: Examines text composition and formatting
+        - **Credibility Indicators**: Looks for evidence-based references
+        """)
+    
+    with col_info2:
+        st.markdown("""
+        ### 📊 Local Processing
+        - **No External Calls**: All analysis happens locally in your browser
+        - **Privacy Focused**: Your data never leaves this app
+        - **Lightweight Models**: Efficient algorithms for quick analysis
+        """)
+    
+    with col_info3:
+        st.markdown("""
+        ### ⚠️ Limitations
+        - **Pattern-based**: Relies on linguistic patterns, not fact-checking
+        - **Context Awareness**: May not understand sarcasm or cultural context
+        - **Supplemental Tool**: Use alongside other verification methods
+        """)
+
+if __name__ == "__main__":
+    main()
